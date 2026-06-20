@@ -1,0 +1,28 @@
+# Rust
+/app/target/
+**/*.rs.bk
+Cargo.lock
+
+# Node / React
+/landing/node_modules/
+/landing/dist/
+/landing/.vite/
+*.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Superpowers
+.superpowers/
+
+# Env
+.env
+.env.*
+!.env.example
