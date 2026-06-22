@@ -19,8 +19,26 @@ Thumbs.db
 *.swp
 *.swo
 
-# Superpowers
+# AI assistants / agents (todo lo relacionado con IA)
+.claude/
+.agents/
 .superpowers/
+.cursor/
+.cursorrules
+.cursorignore
+.aider*
+.windsurf/
+.windsurfrules
+.continue/
+.gemini/
+.codeium/
+.github/copilot-instructions.md
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.mcp.json
+skills-lock.json
 
 # Env
 .env
