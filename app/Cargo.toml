@@ -22,8 +22,18 @@ windows = { version = "0.58", features = [
   "Win32_Graphics_Dwm",
   "Win32_Foundation",
   "Win32_System_Performance",
+  "Win32_System_Threading",
+  "Win32_System_Diagnostics_Etw",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# ETW consumer used to read the real per-process present rate (game FPS) from
+# the Microsoft-Windows-DXGI provider without injecting into the game.
+ferrisetw = "1.2"
+
+[build-dependencies]
+# Embeds the Windows application manifest (requests admin in release builds so
+# the ETW frame source can read the game's real FPS; see build.rs).
+embed-manifest = "1"
 
 [profile.release]
 opt-level = 3

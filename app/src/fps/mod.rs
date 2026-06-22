@@ -4,6 +4,8 @@
 /// `use crate::fps::{FrameHistory, FpsStats, FrameSource, default_source}`
 /// without caring about the internal module layout.
 pub mod collector;
+#[cfg(windows)]
+pub mod etw;
 pub mod history;
 pub mod stats;
 

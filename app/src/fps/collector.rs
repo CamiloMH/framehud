@@ -101,6 +101,7 @@ impl FrameSource for ClockFrameSource {
 /// `poll()` returns `None` on any error so callers degrade gracefully to the
 /// clock source.
 #[cfg(windows)]
+#[allow(dead_code)] // Retenido para un futuro enfoque por-ventana/hook; ver default_source.
 pub struct DwmFrameSource {
     /// The `qpcFrameComplete` value from the previous successful poll.
     last_qpc: Option<u64>,
@@ -109,6 +110,7 @@ pub struct DwmFrameSource {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)] // Retenido para un futuro enfoque por-ventana/hook; ver default_source.
 impl DwmFrameSource {
     /// Initialises the DWM source and queries `QueryPerformanceFrequency`.
     ///
@@ -183,18 +185,29 @@ impl FrameSource for DwmFrameSource {
 
 /// Returns the best available `FrameSource` for the current platform.
 ///
-/// On Windows this is `DwmFrameSource`, which reflects the compositor's actual
-/// frame cadence. On all other platforms this falls back to `ClockFrameSource`.
-/// The factory is the single place to change the platform dispatch logic.
+/// On Windows it first tries [`crate::fps::etw::EtwFrameSource`], which reads
+/// the focused game's **real** present rate from the DXGI ETW provider (no
+/// injection). That requires administrator rights; if the ETW session cannot
+/// start, it falls back to `ClockFrameSource` — the overlay's own vsync-synced
+/// cadence, which reflects the display refresh rate rather than the game's
+/// internal frame rate (`DwmFrameSource` is retained but unused; see its docs).
 pub fn default_source() -> Box<dyn FrameSource> {
     #[cfg(windows)]
     {
-        Box::new(DwmFrameSource::new())
+        match crate::fps::etw::EtwFrameSource::new() {
+            Ok(source) => {
+                log::info!("Using ETW DXGI frame source — reporting the focused game's real FPS.");
+                return Box::new(source);
+            }
+            Err(e) => {
+                log::warn!(
+                    "ETW frame source unavailable ({e}); using clock fallback. \
+                     Run FrameHUD as administrator to see the game's real FPS."
+                );
+            }
+        }
     }
-    #[cfg(not(windows))]
-    {
-        Box::new(ClockFrameSource::new())
-    }
+    Box::new(ClockFrameSource::new())
 }
 
 // ---------------------------------------------------------------------------
