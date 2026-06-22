@@ -34,14 +34,15 @@ cargo build --release
 
 ## Lanzar un release
 
+1. Mueve los cambios de "Sin publicar" a una sección nueva en [`CHANGELOG.md`](CHANGELOG.md) (ej. `## [0.2.0] - 2026-07-01`) y sube la versión en `app/Cargo.toml`.
+2. Corta el release:
+
 ```bash
-pnpm release        # usa la versión de app/Cargo.toml
-pnpm release 0.2.0  # o fuerza una versión
+pnpm release v0.2.0          # crea y empuja el tag anotado
+pnpm release v0.2.0 --force  # re-cortar un release existente
 ```
 
-Esto dispara el workflow **Build & Release** en GitHub Actions, que automáticamente: crea el tag `vX.Y.Z`, genera el changelog (notas de release), compila los binarios de Windows (instalador `.exe` + portátil) y macOS (`.dmg`), y los adjunta al release.
-
-> Requiere [GitHub CLI](https://cli.github.com) autenticada (`gh auth login`) y el repositorio publicado en GitHub.
+`pnpm release` crea un **tag anotado** cuyo mensaje es la sección de `CHANGELOG.md` y lo empuja. El push dispara el workflow **Build & Release**, que publica el GitHub Release **con ese mismo changelog** y adjunta los binarios de Windows (instalador `.exe` + portátil) y macOS (`.dmg`).
 
 ## Configuración
 

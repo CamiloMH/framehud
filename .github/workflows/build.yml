@@ -1,88 +1,44 @@
 name: Build & Release
 
-# Dos formas de lanzar un release:
-#   1. Manual (recomendado): Actions → "Build & Release" → Run workflow.
-#      Deja "version" vacío para usar la de app/Cargo.toml, o escríbela (ej. 0.2.0).
-#      El workflow crea el tag vX.Y.Z automáticamente, genera el changelog y compila.
-#   2. Empujando un tag vX.Y.Z a mano (git tag v0.2.0 && git push origin v0.2.0).
+# Se corta un release empujando un tag semver (ej. v0.2.0) — lo más fácil con
+# `pnpm release v0.2.0`, que crea un tag anotado cuyo mensaje es la sección de
+# CHANGELOG.md. El tag dispara este workflow, que publica un GitHub Release con
+# ESAS mismas notas (no el changelog autogenerado de GitHub) y adjunta los
+# binarios de Windows (.exe) y macOS (.dmg).
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: 'Versión sin la "v" (ej. 0.2.0). Vacío = usar app/Cargo.toml'
-        required: false
-        type: string
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
 
 permissions:
   contents: write
 
 jobs:
-  # Determina la versión, crea el tag (solo en disparo manual) y crea el
-  # release con el changelog autogenerado a partir de los commits/PRs.
-  prepare:
-    name: Prepare tag & changelog
+  # Publica el GitHub Release con el cuerpo tomado de la sección de CHANGELOG.md.
+  release:
+    name: Publish GitHub Release
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.resolve.outputs.version }}
-      tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Resolve version and tag
-        id: resolve
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            # Disparado por un tag vX.Y.Z empujado a mano
-            VERSION="${GITHUB_REF_NAME#v}"
-          else
-            # Disparo manual: usa el input o cae a la versión de Cargo.toml
-            VERSION="${{ github.event.inputs.version }}"
-            if [ -z "$VERSION" ]; then
-              VERSION=$(grep -m1 '^version' app/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
-            fi
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Resolved version=$VERSION tag=v$VERSION"
+      - name: Extract CHANGELOG section for ${{ github.ref_name }}
+        run: node scripts/changelog-section.mjs "${{ github.ref_name }}" > RELEASE_NOTES.md
 
-      - name: Create and push tag (manual dispatch only)
-        if: github.event_name == 'workflow_dispatch'
-        shell: bash
-        run: |
-          TAG="${{ steps.resolve.outputs.tag }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "Tag $TAG already exists — skipping creation."
-          else
-            git tag "$TAG"
-            git push origin "$TAG"
-            echo "Created and pushed $TAG."
-          fi
-
-      - name: Create release with auto-generated changelog
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.resolve.outputs.tag }}
-          name: FrameHUD ${{ steps.resolve.outputs.tag }}
-          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}
+          name: FrameHUD ${{ github.ref_name }}
+          body_path: RELEASE_NOTES.md
           draft: false
           prerelease: false
 
   build-windows:
     name: Build Windows binary
-    needs: prepare
+    needs: release
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -104,28 +60,27 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
+          $version = "${{ github.ref_name }}".TrimStart('v')
           if ([string]::IsNullOrWhiteSpace($version)) { $version = "0.1.0" }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installer\framehud.iss
-          # Inno writes the installer to installer\framehud-setup-windows.exe (OutputDir=.)
+          # Inno escribe el instalador en installer\framehud-setup-windows.exe (OutputDir=.)
           if (-not (Test-Path installer\framehud-setup-windows.exe)) { throw "Installer was not produced" }
 
-      - name: Upload Windows installer and portable binary to release
+      # Adjunta los binarios al release ya creado por el job "release" (no toca el cuerpo).
+      - name: Upload Windows installer and portable binary
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
           files: |
             installer/framehud-setup-windows.exe
             framehud-portable-windows.exe
 
   build-macos:
     name: Build macOS DMG
-    needs: prepare
+    needs: release
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -143,10 +98,10 @@ jobs:
 
       - name: Package binary into DMG
         run: |
-          # NOTE: This binary is unsigned and un-notarized (no Apple Developer certificate in CI).
-          # Users will need to bypass Gatekeeper manually: right-click → Open, or run:
-          #   xattr -dr com.apple.quarantine /path/to/FrameHUD
-          # A production release would require Apple code signing + notarization.
+          # NOTA: el binario no está firmado ni notarizado (no hay certificado de Apple Developer en CI).
+          # Los usuarios deberán saltar Gatekeeper a mano: clic derecho → Abrir, o:
+          #   xattr -dr com.apple.quarantine /ruta/a/FrameHUD
+          # Un release de producción requeriría firma + notarización de Apple.
           mkdir -p dist-dmg
           cp app/target/release/framehud dist-dmg/FrameHUD
           create-dmg \
@@ -154,11 +109,11 @@ jobs:
             --window-size 500 300 \
             framehud-macos.dmg \
             dist-dmg/ || true
-          # create-dmg may exit non-zero even when it succeeds; verify the file was created
+          # create-dmg puede devolver código != 0 aunque genere el dmg; verifica que exista.
           test -f framehud-macos.dmg
 
-      - name: Upload macOS DMG to release
+      - name: Upload macOS DMG
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
           files: framehud-macos.dmg
