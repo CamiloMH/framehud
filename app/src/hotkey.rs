@@ -56,67 +56,89 @@ pub fn parse_key_code(name: &str) -> Option<Code> {
     }
 }
 
-/// Fallback key used when the configured hotkey name is not recognized by
-/// [`parse_key_code`]. F9 is chosen because it is rarely bound by other apps
-/// and is therefore unlikely to conflict on a typical Windows gaming setup.
+/// Fallback key used when the configured visibility hotkey name is not
+/// recognized by [`parse_key_code`]. F9 is rarely bound by other apps.
 const DEFAULT_HOTKEY: Code = Code::F9;
 
+/// Default key that toggles edit mode (drag/resize the overlay). F8 sits next
+/// to the F9 visibility toggle and is rarely claimed by other apps.
+const DEFAULT_EDIT_HOTKEY: Code = Code::F8;
+
 // ---------------------------------------------------------------------------
-// HotkeyToggle — OS-level hotkey manager wrapper
+// Hotkeys — OS-level hotkey manager for the overlay's global shortcuts
 // ---------------------------------------------------------------------------
 
-/// Registers a global system hotkey and lets callers poll whether it was
-/// activated.
-///
-/// Keeps the [`GlobalHotKeyManager`] alive for the lifetime of this struct —
-/// dropping it deregisters the hotkey with the OS.
-///
-/// # Degraded mode
-/// Construction can fail (e.g. the key is already bound by another process).
-/// Use [`HotkeyToggle::new`] which returns a `Result`; the caller in
-/// [`crate::overlay::renderer::OverlayApp`] stores `Option<HotkeyToggle>` and
-/// logs a warning instead of panicking.
-pub struct HotkeyToggle {
-    /// Keeps the manager alive. Dropping it would unregister all hotkeys.
-    _manager: GlobalHotKeyManager,
-    /// The unique ID assigned to our registered hotkey by global-hotkey.
-    hotkey_id: u32,
+/// Which hotkeys fired during a single [`Hotkeys::poll`] call.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HotkeyEvents {
+    /// The visibility hotkey (default F9) was pressed.
+    pub toggle_visibility: bool,
+    /// The edit-mode hotkey (default F8) was pressed.
+    pub toggle_edit: bool,
 }
 
-impl HotkeyToggle {
-    /// Creates the OS hotkey manager and registers the key named by `key_name`.
+/// Registers FrameHUD's global system hotkeys (visibility toggle + edit-mode
+/// toggle) and lets the caller poll which fired each frame.
+///
+/// Keeps the [`GlobalHotKeyManager`] alive for the lifetime of this struct —
+/// dropping it deregisters the hotkeys. The global event channel is drained
+/// exactly once per [`Hotkeys::poll`] and dispatched by id, so no consumer
+/// starves the other.
+///
+/// # Degraded mode
+/// Construction can fail (e.g. a key is already bound by another process).
+/// The caller in [`crate::overlay::renderer::OverlayApp`] stores
+/// `Option<Hotkeys>` and logs a warning instead of panicking.
+pub struct Hotkeys {
+    /// Keeps the manager alive. Dropping it would unregister all hotkeys.
+    _manager: GlobalHotKeyManager,
+    /// ID of the visibility-toggle hotkey.
+    visibility_id: u32,
+    /// ID of the edit-mode-toggle hotkey.
+    edit_id: u32,
+}
+
+impl Hotkeys {
+    /// Registers the visibility hotkey named by `toggle_key_name` (falling back
+    /// to [`DEFAULT_HOTKEY`]) plus the edit-mode hotkey [`DEFAULT_EDIT_HOTKEY`].
     ///
-    /// If `key_name` is not recognized by [`parse_key_code`], falls back to
-    /// [`DEFAULT_HOTKEY`]. Returns `Err` if the OS rejects registration (e.g.
-    /// the key is already claimed by another app). Callers **must not panic**
-    /// on error — store `None` and warn instead.
-    ///
-    /// No modifier keys are required (bare key press toggles the overlay).
-    pub fn new(key_name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    /// Returns `Err` if the OS rejects either registration (e.g. the key is
+    /// already claimed, or the visibility key collides with the edit key).
+    /// Callers **must not panic** on error — store `None` and warn instead.
+    pub fn new(toggle_key_name: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let manager = GlobalHotKeyManager::new()?;
-        let code = parse_key_code(key_name).unwrap_or(DEFAULT_HOTKEY);
-        let hotkey = HotKey::new(None, code); // None = no modifier required
-        let hotkey_id = hotkey.id();
-        manager.register(hotkey)?;
+
+        let visibility = HotKey::new(None, parse_key_code(toggle_key_name).unwrap_or(DEFAULT_HOTKEY));
+        let edit = HotKey::new(None, DEFAULT_EDIT_HOTKEY);
+        let visibility_id = visibility.id();
+        let edit_id = edit.id();
+
+        manager.register(visibility)?;
+        manager.register(edit)?;
+
         Ok(Self {
             _manager: manager,
-            hotkey_id,
+            visibility_id,
+            edit_id,
         })
     }
 
-    /// Drains all pending hotkey events from the global channel and returns
-    /// `true` if **our** hotkey was pressed since the last call.
-    ///
-    /// Call once per frame in [`eframe::App::update`]. Events from other
-    /// registered hotkeys (if any) are observed and discarded safely.
-    pub fn was_toggled(&self) -> bool {
-        let mut toggled = false;
+    /// Drains all pending hotkey events from the global channel once and reports
+    /// which of our hotkeys were pressed. Call once per frame in
+    /// [`eframe::App::update`].
+    pub fn poll(&self) -> HotkeyEvents {
+        let mut events = HotkeyEvents::default();
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.id == self.hotkey_id && event.state == HotKeyState::Pressed {
-                toggled = true;
+            if event.state != HotKeyState::Pressed {
+                continue;
+            }
+            if event.id == self.visibility_id {
+                events.toggle_visibility = true;
+            } else if event.id == self.edit_id {
+                events.toggle_edit = true;
             }
         }
-        toggled
+        events
     }
 }
 

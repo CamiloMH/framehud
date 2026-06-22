@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use egui::{Color32, Frame, Rect, RichText, Sense, Vec2};
 
-use crate::config::settings::Settings;
+use crate::config::settings::{OverlayPosition, Settings};
 use crate::fps::{FpsStats, FrameHistory, FrameSource};
-use crate::hotkey::HotkeyToggle;
+use crate::hotkey::Hotkeys;
 use crate::overlay::window::compute_window_position;
 
 // ---------------------------------------------------------------------------
@@ -39,8 +39,27 @@ const HISTORY_CAPACITY: usize = 120;
 /// Base width × height of the overlay before applying the user's scale factor.
 ///
 /// eframe scales the *viewport* via `set_zoom_factor`, so these logical pixels
-/// correspond to the unscaled egui coordinate space.
-const BASE_WINDOW_SIZE: [f32; 2] = [220.0, 130.0];
+/// correspond to the unscaled egui coordinate space. `main` multiplies this by
+/// the user's `scale` to size the window so content and window grow together.
+pub const BASE_WINDOW_SIZE: [f32; 2] = [220.0, 130.0];
+
+/// Converts a mouse-wheel scroll delta (egui points) into a `scale` change while
+/// in edit mode. One wheel notch (~50 pts) becomes ≈ 0.12 of scale.
+const SCROLL_SCALE_SENSITIVITY: f32 = 1.0 / 400.0;
+
+/// Maximum scale change applied per frame from scrolling, to avoid huge jumps.
+const SCROLL_SCALE_MAX_PER_FRAME: f32 = 0.25;
+
+/// Width (in points) of the edge/corner band that triggers a resize drag rather
+/// than a move drag in edit mode.
+const RESIZE_BAND: f32 = 8.0;
+
+/// Clamp range for the overlay scale (matches `Settings::sanitized`).
+const SCALE_MIN: f32 = 0.5;
+const SCALE_MAX: f32 = 3.0;
+
+/// Accent color for the edit-mode border and header.
+const COLOR_EDIT_ACCENT: Color32 = Color32::from_rgb(74, 222, 128);
 
 /// Font size for the main FPS readout.
 const FPS_LABEL_SIZE: f32 = 28.0;
@@ -143,10 +162,26 @@ pub struct OverlayApp {
     /// Whether the overlay is currently visible. `false` hides the panel but
     /// keeps the update loop running so hotkey events are still processed.
     pub visible: bool,
-    /// Global hotkey that toggles `visible`. `None` when OS registration failed
-    /// (e.g. the key was already bound by another process) — the overlay then
-    /// runs without a hotkey rather than refusing to start.
-    hotkey: Option<HotkeyToggle>,
+    /// Global hotkeys (visibility + edit mode). `None` when OS registration
+    /// failed — the overlay then runs without hotkeys rather than refusing to
+    /// start.
+    hotkeys: Option<Hotkeys>,
+    /// Frames rendered so far. Used to throttle logging and to defer enabling
+    /// click-through until after the first paint.
+    frames: u64,
+    /// Current click-through state actually applied to the window (`None` until
+    /// the first time we set it). Enabling passthrough at window creation makes
+    /// the layered window invisible on Windows, so we drive it at runtime and
+    /// flip it off while editing so the user can grab the window.
+    passthrough_on: Option<bool>,
+    /// When `true`, the overlay is in edit mode: click-through is disabled and a
+    /// drag/resize chrome is shown so the user can reposition and rescale it.
+    edit_mode: bool,
+    /// The resize zone locked in at the start of the current edit-mode drag, or
+    /// `None` when the drag is a move (interior) or no drag is in progress.
+    /// Decided once from the press origin so the gesture stays a resize even as
+    /// the pointer leaves the edge band mid-drag.
+    active_resize: Option<ResizeZone>,
 }
 
 impl OverlayApp {
@@ -162,13 +197,18 @@ impl OverlayApp {
         let settings = Settings::load().sanitized();
         // Apply the user's scale preference globally so all egui widgets scale.
         cc.egui_ctx.set_zoom_factor(settings.scale);
+        // Labels are selectable by default, which shows an I-beam text cursor
+        // over every label. The overlay has no editable text, so disable it to
+        // keep the cursor a plain arrow (and the move cursor in edit mode).
+        cc.egui_ctx
+            .style_mut(|s| s.interaction.selectable_labels = false);
 
-        // Register the global hotkey — degrade gracefully on failure.
-        let hotkey = match HotkeyToggle::new(&settings.hotkey) {
+        // Register the global hotkeys — degrade gracefully on failure.
+        let hotkeys = match Hotkeys::new(&settings.hotkey) {
             Ok(h) => Some(h),
             Err(e) => {
                 log::warn!(
-                    "Failed to register hotkey '{}': {}. Running without hotkey support.",
+                    "Failed to register hotkeys (toggle '{}' + edit F8): {}. Running without hotkeys.",
                     settings.hotkey,
                     e
                 );
@@ -176,13 +216,53 @@ impl OverlayApp {
             }
         };
 
+        log::info!(
+            "FrameHUD starting: position={:?} scale={} opacity={} fps_alert={} hotkey={}",
+            settings.position,
+            settings.scale,
+            settings.opacity,
+            settings.fps_alert_threshold,
+            if hotkeys.is_some() { "registered" } else { "none" },
+        );
+
         Self {
             source: crate::fps::default_source(),
             history: FrameHistory::new(HISTORY_CAPACITY),
             positioned: false,
             visible: true,
-            hotkey,
+            hotkeys,
             settings,
+            frames: 0,
+            passthrough_on: None,
+            edit_mode: false,
+            active_resize: None,
+        }
+    }
+
+    /// Applies the current `settings.scale` to both the egui content zoom and
+    /// the window size, so the overlay grows/shrinks proportionally.
+    fn apply_scale(&self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(self.settings.scale);
+        let size = egui::vec2(
+            BASE_WINDOW_SIZE[0] * self.settings.scale,
+            BASE_WINDOW_SIZE[1] * self.settings.scale,
+        );
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    }
+
+    /// Persists the overlay's current on-screen position and scale to disk.
+    ///
+    /// Called when the user leaves edit mode. Reads the live window position
+    /// from egui's viewport info and stores it as an absolute (`Custom`)
+    /// position so the overlay reopens exactly where the user left it.
+    fn persist_layout(&mut self, ctx: &egui::Context) {
+        if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+            self.settings.position = OverlayPosition::Custom;
+            self.settings.custom_x = outer.min.x.round() as i32;
+            self.settings.custom_y = outer.min.y.round() as i32;
+        }
+        if let Err(e) = self.settings.save() {
+            log::warn!("Failed to save layout to config: {e}");
         }
     }
 }
@@ -205,10 +285,21 @@ impl eframe::App for OverlayApp {
     ///    or immediately (fps_limit == 0, vsync-driven). Note: the interval caps the
     ///    overlay's own redraw rate to save CPU; it does not affect the game's FPS.
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 1. Poll the global hotkey — toggle visibility if it was pressed.
-        if let Some(ref hk) = self.hotkey {
-            if hk.was_toggled() {
+        self.frames += 1;
+
+        // 1. Poll the global hotkeys once and dispatch.
+        if let Some(ref hk) = self.hotkeys {
+            let ev = hk.poll();
+            if ev.toggle_visibility {
                 self.visible = !self.visible;
+            }
+            if ev.toggle_edit {
+                self.edit_mode = !self.edit_mode;
+                if self.edit_mode {
+                    self.visible = true; // always show the overlay while positioning it
+                } else {
+                    self.persist_layout(ctx); // leaving edit mode → save position + scale
+                }
             }
         }
 
@@ -217,7 +308,19 @@ impl eframe::App for OverlayApp {
             self.history.push(ms);
         }
 
-        // 3. First-frame window positioning using the reported monitor size.
+        // 3. Click-through follows edit mode — OFF while editing so the user can
+        //    grab and resize the window, ON otherwise so clicks reach the game.
+        //    Applied only after the first paint: enabling passthrough at window
+        //    creation makes the layered window invisible on Windows.
+        if self.frames >= 2 {
+            let desired = !self.edit_mode;
+            if self.passthrough_on != Some(desired) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(desired));
+                self.passthrough_on = Some(desired);
+            }
+        }
+
+        // 4. First-frame window positioning using the reported monitor size.
         if !self.positioned {
             if let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) {
                 let pos = compute_window_position(
@@ -236,25 +339,236 @@ impl eframe::App for OverlayApp {
             }
         }
 
-        // 4. Draw the overlay panel (skipped when hidden — hotkey toggled it off).
-        if self.visible {
+        // 5. Draw. Shown when visible, or always while in edit mode.
+        if self.visible || self.edit_mode {
             let stats = self.history.stats();
             let frame_times = self.history.frame_times();
+            let edit = self.edit_mode;
+            let settings = &self.settings;
+            let mut start_drag = false;
+            let mut scale_delta = 0.0_f32;
+            let mut active_resize = self.active_resize;
+            let mut request_close = false;
+
             egui::CentralPanel::default()
                 .frame(Frame::none()) // panel itself is transparent; draw_overlay adds the bg
                 .show(ctx, |ui| {
-                    draw_overlay(ui, &self.settings, &stats, &frame_times);
+                    if edit {
+                        draw_edit_chrome(
+                            ui,
+                            &mut start_drag,
+                            &mut scale_delta,
+                            &mut active_resize,
+                            &mut request_close,
+                        );
+                    }
+                    draw_overlay(ui, settings, &stats, &frame_times);
                 });
+            self.active_resize = active_resize;
+
+            // Apply edit-mode intents after the panel closure releases its borrow.
+            if request_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if start_drag {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if scale_delta != 0.0 {
+                self.settings.scale = (self.settings.scale + scale_delta).clamp(SCALE_MIN, SCALE_MAX);
+                self.apply_scale(ctx);
+            }
         }
 
-        // 5. Schedule next repaint via the refresh limiter.
-        //    request_repaint_after lets eframe sleep between frames (saves power);
-        //    request_repaint asks for the next vsync immediately.
+        // 6. Schedule next repaint via the refresh limiter.
         match repaint_interval(self.settings.fps_limit) {
             Some(interval) => ctx.request_repaint_after(interval),
             None => ctx.request_repaint(),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// draw_edit_chrome — edit-mode controls (move / resize)
+// ---------------------------------------------------------------------------
+
+/// An edge or corner of the overlay the pointer is hovering in edit mode.
+///
+/// Drives the resize cursor and how a drag delta maps to a uniform scale
+/// change (so the overlay grows/shrinks proportionally, matching the wheel).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResizeZone {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+impl ResizeZone {
+    /// The native resize cursor to show for this zone.
+    fn cursor(self) -> egui::CursorIcon {
+        use egui::CursorIcon as C;
+        match self {
+            Self::North | Self::South => C::ResizeVertical,
+            Self::East | Self::West => C::ResizeHorizontal,
+            Self::NorthWest | Self::SouthEast => C::ResizeNwSe,
+            Self::NorthEast | Self::SouthWest => C::ResizeNeSw,
+        }
+    }
+
+    /// Converts a per-frame drag delta into a uniform scale change. Dragging an
+    /// edge/corner outward grows the overlay; inward shrinks it. Horizontal
+    /// motion is normalised by the base width and vertical by the base height
+    /// so both axes feel consistent; corners average the two.
+    fn scale_delta(self, delta: Vec2) -> f32 {
+        let dx = delta.x / BASE_WINDOW_SIZE[0];
+        let dy = delta.y / BASE_WINDOW_SIZE[1];
+        match self {
+            Self::East => dx,
+            Self::West => -dx,
+            Self::South => dy,
+            Self::North => -dy,
+            Self::SouthEast => (dx + dy) * 0.5,
+            Self::NorthWest => (-dx - dy) * 0.5,
+            Self::NorthEast => (dx - dy) * 0.5,
+            Self::SouthWest => (-dx + dy) * 0.5,
+        }
+    }
+}
+
+/// Returns the resize zone the pointer is in, if it is within [`RESIZE_BAND`]
+/// of an edge or corner of `rect` (and inside the rect). `None` means the
+/// interior, which is treated as a move handle.
+fn resize_zone(rect: Rect, p: egui::Pos2) -> Option<ResizeZone> {
+    if !rect.contains(p) {
+        return None;
+    }
+    let b = RESIZE_BAND;
+    let left = p.x - rect.left() <= b;
+    let right = rect.right() - p.x <= b;
+    let top = p.y - rect.top() <= b;
+    let bottom = rect.bottom() - p.y <= b;
+    Some(match (left, right, top, bottom) {
+        (true, _, true, _) => ResizeZone::NorthWest,
+        (_, true, true, _) => ResizeZone::NorthEast,
+        (true, _, _, true) => ResizeZone::SouthWest,
+        (_, true, _, true) => ResizeZone::SouthEast,
+        (_, true, _, _) => ResizeZone::East,
+        (true, _, _, _) => ResizeZone::West,
+        (_, _, _, true) => ResizeZone::South,
+        (_, _, true, _) => ResizeZone::North,
+        _ => return None,
+    })
+}
+
+/// Draws the edit-mode chrome over the overlay and reports the user's intent.
+///
+/// - Pointer near an edge/corner → resize cursor; dragging rescales the overlay
+///   proportionally (mapped through [`ResizeZone::scale_delta`]).
+/// - Pointer in the interior → move cursor; dragging moves the window.
+/// - Mouse wheel anywhere → rescale.
+///
+/// Out-parameters carry intent back to the caller (which holds the borrows
+/// needed to send viewport commands / mutate settings):
+/// - `start_drag` — the overlay was grabbed to move this frame.
+/// - `scale_delta` — accumulated scale change from a resize drag or the wheel.
+fn draw_edit_chrome(
+    ui: &mut egui::Ui,
+    start_drag: &mut bool,
+    scale_delta: &mut f32,
+    active_resize: &mut Option<ResizeZone>,
+    request_close: &mut bool,
+) {
+    let rect = ui.max_rect();
+    let resp = ui.interact(rect, ui.id().with("fh_edit"), Sense::click_and_drag());
+
+    // Decide resize-vs-move ONCE, at the moment the drag starts, from the press
+    // origin — not every frame — so the gesture stays a resize even after the
+    // pointer leaves the edge band while dragging.
+    if resp.drag_started() {
+        let origin = ui.input(|i| i.pointer.press_origin());
+        *active_resize = origin.and_then(|p| resize_zone(rect, p));
+        if active_resize.is_none() {
+            *start_drag = true; // interior press → move the window
+        }
+    }
+
+    // While a resize drag is active, map the drag delta to a proportional scale.
+    if let Some(z) = *active_resize {
+        if resp.dragged() {
+            *scale_delta += z.scale_delta(resp.drag_delta());
+        }
+    }
+    if resp.drag_stopped() {
+        *active_resize = None;
+    }
+
+    // Cursor: the locked resize zone while dragging, else the zone under the
+    // pointer while hovering, else the move cursor.
+    let hover_zone = ui
+        .input(|i| i.pointer.hover_pos())
+        .and_then(|p| resize_zone(rect, p));
+    let cursor = active_resize
+        .or(hover_zone)
+        .map(ResizeZone::cursor)
+        .unwrap_or(egui::CursorIcon::Move);
+    resp.on_hover_cursor(cursor);
+
+    // Mouse wheel over the overlay also rescales it.
+    let scroll = ui.input(|i| i.raw_scroll_delta.y);
+    if scroll != 0.0 {
+        *scale_delta += (scroll * SCROLL_SCALE_SENSITIVITY)
+            .clamp(-SCROLL_SCALE_MAX_PER_FRAME, SCROLL_SCALE_MAX_PER_FRAME);
+    }
+
+    // Close button (top-right): a red ✕ that quits FrameHUD. Interacted before
+    // taking the painter so the borrow of `ui` is free for `ui.interact`.
+    const CLOSE_SIZE: f32 = 16.0;
+    let close_rect = Rect::from_min_size(
+        egui::pos2(rect.right() - CLOSE_SIZE - 4.0, rect.top() + 4.0),
+        Vec2::splat(CLOSE_SIZE),
+    );
+    let close_resp = ui
+        .interact(close_rect, ui.id().with("fh_close"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if close_resp.clicked() {
+        *request_close = true;
+    }
+    let close_color = if close_resp.hovered() {
+        COLOR_CRITICAL
+    } else {
+        COLOR_SECONDARY_TEXT
+    };
+
+    // Green border, corner grip, and the close ✕ — all painted in one pass.
+    let painter = ui.painter();
+    painter.rect_stroke(rect.shrink(1.0), PANEL_ROUNDING, egui::Stroke::new(1.5, COLOR_EDIT_ACCENT));
+    let grip = egui::Stroke::new(1.5, COLOR_EDIT_ACCENT);
+    for off in [4.0_f32, 8.0, 12.0] {
+        painter.line_segment(
+            [
+                egui::pos2(rect.right() - off, rect.bottom() - 3.0),
+                egui::pos2(rect.right() - 3.0, rect.bottom() - off),
+            ],
+            grip,
+        );
+    }
+    let x = egui::Stroke::new(1.6, close_color);
+    let pad = 4.5;
+    painter.line_segment(
+        [close_rect.left_top() + Vec2::splat(pad), close_rect.right_bottom() - Vec2::splat(pad)],
+        x,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(close_rect.right() - pad, close_rect.top() + pad),
+            egui::pos2(close_rect.left() + pad, close_rect.bottom() - pad),
+        ],
+        x,
+    );
 }
 
 // ---------------------------------------------------------------------------
