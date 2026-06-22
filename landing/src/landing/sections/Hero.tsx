@@ -32,22 +32,6 @@ export function Hero({ fps }: HeroProps) {
         }}
       />
       <div style={{ position: 'relative', zIndex: 2 }}>
-        <div style={{
-          display: 'inline-flex', alignItems: 'center', gap: '9px',
-          padding: '6px 13px', borderRadius: '999px',
-          border: '1px solid rgba(74,222,128,0.28)',
-          background: 'rgba(74,222,128,0.06)', marginBottom: '26px',
-        }}>
-          <span style={{
-            width: '7px', height: '7px', borderRadius: '50%',
-            background: '#4ade80', boxShadow: '0 0 9px rgba(74,222,128,0.9)',
-            animation: 'fh-pulse 1.6s ease-in-out infinite',
-          }} />
-          <span style={{
-            fontFamily: "'JetBrains Mono',monospace", fontSize: '11px',
-            letterSpacing: '0.14em', color: '#4ade80', textTransform: 'uppercase', fontWeight: 500,
-          }}>Open Source · Gratis</span>
-        </div>
         <h1 style={{
           fontSize: '60px', lineHeight: 1.04, fontWeight: 800,
           letterSpacing: '-0.03em', margin: '0 0 22px', color: '#eaf2ff',
@@ -76,7 +60,7 @@ export function Hero({ fps }: HeroProps) {
           fontFamily: "'JetBrains Mono',monospace", fontSize: '11.5px',
           lineHeight: 1.7, color: '#5d6f86', margin: '30px 0 0', maxWidth: '480px',
         }}>
-          Mide la cadencia de fotogramas compuestos en pantalla (DWM en Windows). No usa inyección de DLL — por eso es seguro con anti-cheat.
+          Lee el FPS real del juego vía Event Tracing de Windows (proveedor DXGI), sin inyectar nada — por eso es seguro con anti-cheat. Requiere permisos de administrador.
         </p>
       </div>
 
