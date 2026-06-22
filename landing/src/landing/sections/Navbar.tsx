@@ -31,6 +31,7 @@ export function Navbar() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '34px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '30px' }} className="fh-navlinks">
             <a href="#caracteristicas" style={{ color: '#94a3b8', textDecoration: 'none', fontSize: '14.5px', fontWeight: 500 }}>Características</a>
+            <a href="#uso" style={{ color: '#94a3b8', textDecoration: 'none', fontSize: '14.5px', fontWeight: 500 }}>Uso</a>
             <a href="#descargar" style={{ color: '#94a3b8', textDecoration: 'none', fontSize: '14.5px', fontWeight: 500 }}>Descargar</a>
             <a href="https://github.com/CamiloMH/framehud" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', textDecoration: 'none', fontSize: '14.5px', fontWeight: 500 }}>GitHub</a>
           </div>

@@ -4,6 +4,7 @@ import { Navbar } from './sections/Navbar';
 import { Hero } from './sections/Hero';
 import { FeaturesCarousel } from './sections/FeaturesCarousel';
 import { Customize } from './sections/Customize';
+import { HowToUse } from './sections/HowToUse';
 import { Download } from './sections/Download';
 import { Footer } from './sections/Footer';
 
@@ -13,7 +14,7 @@ import { Footer } from './sections/Footer';
  * - fps: live FPS counter fluctuating 139..149 every 900ms
  * - active: currently active carousel card index (0..5)
  *
- * Assembles sections in order: Navbar → Hero → FeaturesCarousel → Customize → Download → Footer.
+ * Assembles sections in order: Navbar → Hero → FeaturesCarousel → Customize → HowToUse → Download → Footer.
  */
 export function FrameHudLanding() {
   const [fps, setFps] = useState(144);
@@ -51,6 +52,7 @@ export function FrameHudLanding() {
       <Hero fps={fps} />
       <FeaturesCarousel active={active} setActive={setActive} />
       <Customize />
+      <HowToUse />
       <Download />
       <Footer />
     </div>
