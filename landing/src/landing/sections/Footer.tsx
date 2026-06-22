@@ -21,7 +21,7 @@ export function Footer() {
           <span style={{ fontSize: '15px', fontWeight: 700 }}>Frame<span style={{ color: '#4ade80' }}>HUD</span></span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '26px', fontSize: '13.5px', color: '#94a3b8' }}>
-          <a href="#" style={{ color: '#94a3b8', textDecoration: 'none' }}>GitHub</a>
+          <a href="https://github.com/CamiloMH/framehud" target="_blank" rel="noopener noreferrer" style={{ color: '#94a3b8', textDecoration: 'none' }}>GitHub</a>
           <span>Licencia MIT</span>
           <span>Hecho con Rust <span style={{ color: '#f87171' }}>❤</span></span>
         </div>

@@ -17,7 +17,7 @@
   #define AppVersion "0.1.0"
 #endif
 #define AppPublisher "FrameHUD"
-#define AppURL "https://github.com/USER/framehud"
+#define AppURL "https://github.com/CamiloMH/framehud"
 #define AppExeName "framehud.exe"
 
 [Setup]

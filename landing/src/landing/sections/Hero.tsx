@@ -65,7 +65,7 @@ export function Hero({ fps }: HeroProps) {
             padding: '14px 26px', borderRadius: '13px', textDecoration: 'none',
             boxShadow: '0 0 30px rgba(74,222,128,0.30)',
           }}>Descargar gratis</a>
-          <a href="#" style={{
+          <a href="https://github.com/CamiloMH/framehud" target="_blank" rel="noopener noreferrer" style={{
             display: 'inline-flex', alignItems: 'center', gap: '9px',
             background: 'transparent', color: '#4ade80', fontSize: '16px', fontWeight: 600,
             padding: '13px 24px', borderRadius: '13px', textDecoration: 'none',

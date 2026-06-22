@@ -5,8 +5,8 @@ import { useDetectedOS, OperatingSystem } from '../../hooks/useDetectedOS';
  * Using as-const to avoid string literal domain values.
  */
 const DOWNLOAD_URLS = {
-  [OperatingSystem.Windows]: 'https://github.com/USER/framehud/releases/latest/download/framehud-setup-windows.exe',
-  [OperatingSystem.MacOS]: 'https://github.com/USER/framehud/releases/latest/download/framehud-macos.dmg',
+  [OperatingSystem.Windows]: 'https://github.com/CamiloMH/framehud/releases/latest/download/framehud-setup-windows.exe',
+  [OperatingSystem.MacOS]: 'https://github.com/CamiloMH/framehud/releases/latest/download/framehud-macos.dmg',
 } as const;
 
 /**
