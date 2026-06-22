@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+@theme {
+  /* === Paleta Stitch — FrameHUD HUD Gamer === */
+  --color-bg: #030712;
+  --color-surface: #0d1c2d;
+  --color-surface-2: #122131;
+  --color-surface-3: #1c2b3c;
+  --color-surface-4: #273647;
+
+  /* Brand: Neon Green */
+  --color-brand: #4ade80;
+  --color-brand-bright: #6bfb9a;
+  --color-brand-dim: #4de082;
+  --color-on-brand: #003919;
+
+  /* Alertas / FPS bajos */
+  --color-warn: #f87171;
+
+  /* Texto */
+  --color-ink: #d4e4fa;
+  --color-ink-dim: #94a3b8;
+  --color-outline: #869486;
+
+  /* Legacy tokens (conservados por compatibilidad) */
+  --color-brand-green: #4ade80;
+  --color-brand-dark: #030712;
+
+  /* Tipografía */
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-bg);
+  color: var(--color-ink);
+}

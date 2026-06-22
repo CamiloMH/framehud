@@ -1,0 +1,36 @@
+html, body { margin: 0; padding: 0; background: #030712; }
+*, *::before, *::after { box-sizing: border-box; }
+::selection { background: rgba(74,222,128,0.25); }
+@keyframes fh-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.82); }
+}
+@keyframes fh-spark {
+  0%, 100% { transform: scaleY(0.78); }
+  50% { transform: scaleY(1); }
+}
+@keyframes fh-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+@keyframes fh-cogspin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes fh-glow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(74,222,128,0.35), 0 0 28px rgba(74,222,128,0.18); }
+  50% { box-shadow: 0 0 0 1px rgba(74,222,128,0.55), 0 0 44px rgba(74,222,128,0.32); }
+}
+@media (max-width: 900px) {
+  .fh-hero { grid-template-columns: 1fr !important; gap: 48px !important; padding-top: 56px !important; }
+  .fh-custom { grid-template-columns: 1fr !important; gap: 36px !important; padding: 36px !important; }
+  .fh-feat-grid { grid-template-columns: 1fr 1fr !important; }
+}
+@media (max-width: 640px) {
+  .fh-navlinks { display: none !important; }
+  .fh-hero h1 { font-size: 40px !important; }
+  .fh-feat-grid { grid-template-columns: 1fr !important; }
+  .fh-custom-controls { grid-template-columns: 1fr !important; }
+  .fh-dl-grid { grid-template-columns: 1fr !important; }
+  #fh-gear-canvas { display: none !important; }
+}
