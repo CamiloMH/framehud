@@ -54,6 +54,7 @@ export function HowToUse() {
           </div>
           <p style={{ ...bullet, marginBottom: '6px' }}>● <strong style={{ color: '#d4e4fa', fontWeight: 600 }}>Arrastra</strong> el overlay para moverlo.</p>
           <p style={{ ...bullet, marginBottom: '6px' }}>● <strong style={{ color: '#d4e4fa', fontWeight: 600 }}>Bordes o rueda</strong> del mouse para redimensionar.</p>
+          <p style={{ ...bullet, marginBottom: '6px' }}>● <strong style={{ color: '#d4e4fa', fontWeight: 600 }}>Panel de ajustes</strong>: opacidad, alerta de FPS y limitador de refresco.</p>
           <p style={bullet}>● Botón <strong style={{ color: '#f87171', fontWeight: 600 }}>✕</strong> para cerrar la app. Vuelve a pulsar F8 para fijar.</p>
         </div>
       </div>
