@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Frame, Rect, RichText, Sense, Vec2};
 
@@ -140,6 +140,76 @@ pub fn fps_tier(fps: f32, threshold: u32) -> FpsTier {
 }
 
 // ---------------------------------------------------------------------------
+// SessionStats — whole-session aggregates
+// ---------------------------------------------------------------------------
+
+/// A new game session is assumed to start when no frame has arrived for this
+/// long (the game lost focus, was closed, or the user alt-tabbed away), so the
+/// session aggregates reset and each game's stats stand on their own.
+const SESSION_RESET_GAP: Duration = Duration::from_secs(3);
+
+/// Whole-session FPS aggregates: average, minimum and maximum since the current
+/// game session began. Unlike the rolling history (last ~2 s), these span the
+/// entire session and reset only when a new one starts.
+#[derive(Debug, Clone, Copy)]
+struct SessionStats {
+    frames: u64,
+    sum_fps: f64,
+    min_fps: f32,
+    max_fps: f32,
+}
+
+impl SessionStats {
+    fn new() -> Self {
+        Self {
+            frames: 0,
+            sum_fps: 0.0,
+            min_fps: 0.0,
+            max_fps: 0.0,
+        }
+    }
+
+    /// Clears all aggregates for the start of a new session.
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// Folds one FPS sample into the running average, minimum and maximum.
+    /// Non-positive samples are ignored.
+    fn record(&mut self, fps: f32) {
+        if fps <= 0.0 {
+            return;
+        }
+        if self.frames == 0 {
+            self.min_fps = fps;
+            self.max_fps = fps;
+        } else {
+            self.min_fps = self.min_fps.min(fps);
+            self.max_fps = self.max_fps.max(fps);
+        }
+        self.frames += 1;
+        self.sum_fps += fps as f64;
+    }
+
+    /// Average FPS over the whole session (0 before any sample).
+    fn avg(&self) -> f32 {
+        if self.frames == 0 {
+            0.0
+        } else {
+            (self.sum_fps / self.frames as f64) as f32
+        }
+    }
+
+    fn min(&self) -> f32 {
+        self.min_fps
+    }
+
+    fn max(&self) -> f32 {
+        self.max_fps
+    }
+}
+
+// ---------------------------------------------------------------------------
 // OverlayApp — eframe::App implementation
 // ---------------------------------------------------------------------------
 
@@ -182,6 +252,11 @@ pub struct OverlayApp {
     /// Decided once from the press origin so the gesture stays a resize even as
     /// the pointer leaves the edge band mid-drag.
     active_resize: Option<ResizeZone>,
+    /// Whole-session avg / min / max aggregates (vs the rolling history).
+    session: SessionStats,
+    /// Instant of the last recorded frame, used to detect a session gap and
+    /// reset `session` when a new game session begins.
+    last_frame_at: Option<Instant>,
 }
 
 impl OverlayApp {
@@ -195,6 +270,13 @@ impl OverlayApp {
     /// rather than refusing to start.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load().sanitized();
+        // Write a default config on first run so the file exists and the user
+        // can edit options like `fps_limit` and `fps_alert_threshold` by hand.
+        if !Settings::config_path().exists() {
+            if let Err(e) = settings.save() {
+                log::warn!("Could not create default config: {e}");
+            }
+        }
         // Apply the user's scale preference globally so all egui widgets scale.
         cc.egui_ctx.set_zoom_factor(settings.scale);
         // Labels are selectable by default, which shows an I-beam text cursor
@@ -236,6 +318,8 @@ impl OverlayApp {
             passthrough_on: None,
             edit_mode: false,
             active_resize: None,
+            session: SessionStats::new(),
+            last_frame_at: None,
         }
     }
 
@@ -264,6 +348,57 @@ impl OverlayApp {
         if let Err(e) = self.settings.save() {
             log::warn!("Failed to save layout to config: {e}");
         }
+    }
+
+    /// Shows the settings window (a child viewport) while in edit mode, letting
+    /// the user tune the refresh limiter, alert threshold, opacity and the
+    /// visible metrics without editing `config.toml` by hand. Changes apply
+    /// live and are written to disk when the user leaves edit mode.
+    fn show_settings_window(&mut self, ctx: &egui::Context) {
+        let settings = &mut self.settings;
+        let viewport_id = egui::ViewportId::from_hash_of("framehud-settings");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("FrameHUD · Ajustes")
+            .with_inner_size([320.0, 360.0])
+            .with_resizable(false)
+            .with_always_on_top();
+
+        ctx.show_viewport_immediate(viewport_id, builder, move |ctx, _class| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Ajustes de FrameHUD").size(15.0).strong());
+                ui.separator();
+
+                ui.add(egui::Slider::new(&mut settings.opacity, 0.1..=1.0).text("Opacidad"));
+                ui.add_space(8.0);
+
+                ui.label("Alerta de FPS");
+                ui.add(
+                    egui::Slider::new(&mut settings.fps_alert_threshold, 0..=300)
+                        .text("umbral")
+                        .suffix(" fps"),
+                );
+                ui.small("El número se pone amarillo/rojo bajo este valor. 0 = sin alerta.");
+                ui.add_space(8.0);
+
+                ui.label("Limitador de refresco");
+                ui.add(
+                    egui::Slider::new(&mut settings.fps_limit, 0..=240)
+                        .text("límite")
+                        .suffix(" fps"),
+                );
+                ui.small("Capa el redibujado del overlay para ahorrar energía. 0 = sin límite.");
+                ui.add_space(8.0);
+
+                ui.separator();
+                ui.checkbox(&mut settings.show_1pct_low, "Mostrar 1% Low / 0.1%");
+                ui.checkbox(&mut settings.show_session_stats, "Mostrar Avg / Min / Max");
+                ui.checkbox(&mut settings.show_graph, "Mostrar gráfica de frame times");
+
+                ui.add_space(10.0);
+                ui.small("Los cambios se guardan al salir del modo edición (F8).");
+            });
+        });
     }
 }
 
@@ -303,8 +438,19 @@ impl eframe::App for OverlayApp {
             }
         }
 
-        // 2. Sample a frame time and push it into the ring buffer.
+        // 2. Sample a frame time: feed the rolling history and the whole-session
+        //    aggregates. A long gap since the last frame means a new game session
+        //    (focus lost / game closed), so the session aggregates reset.
         if let Some(ms) = self.source.poll() {
+            let now = Instant::now();
+            if self
+                .last_frame_at
+                .is_some_and(|last| now.duration_since(last) > SESSION_RESET_GAP)
+            {
+                self.session.reset();
+            }
+            self.last_frame_at = Some(now);
+            self.session.record(crate::fps::stats::fps_from_frame_ms(ms));
             self.history.push(ms);
         }
 
@@ -341,7 +487,15 @@ impl eframe::App for OverlayApp {
 
         // 5. Draw. Shown when visible, or always while in edit mode.
         if self.visible || self.edit_mode {
-            let stats = self.history.stats();
+            // Current FPS and 1 % lows come from the rolling history; the
+            // avg / min / max line shows the whole-session aggregates instead.
+            let rolling = self.history.stats();
+            let stats = FpsStats {
+                avg: self.session.avg(),
+                min: self.session.min(),
+                max: self.session.max(),
+                ..rolling
+            };
             let frame_times = self.history.frame_times();
             let edit = self.edit_mode;
             let settings = &self.settings;
@@ -377,6 +531,11 @@ impl eframe::App for OverlayApp {
                 self.settings.scale = (self.settings.scale + scale_delta).clamp(SCALE_MIN, SCALE_MAX);
                 self.apply_scale(ctx);
             }
+        }
+
+        // Settings window (child viewport) — only while editing.
+        if self.edit_mode {
+            self.show_settings_window(ctx);
         }
 
         // 6. Schedule next repaint via the refresh limiter.
@@ -747,5 +906,38 @@ mod tests {
             (ms - 33.333).abs() < 0.1,
             "expected ≈33.33 ms, got {ms:.3} ms"
         );
+    }
+
+    // --- SessionStats tests ---
+
+    /// Empty session reports zeros; recording folds avg/min/max correctly.
+    #[test]
+    fn session_stats_accumulate_avg_min_max() {
+        let mut s = SessionStats::new();
+        assert_eq!(s.avg(), 0.0);
+        assert_eq!(s.min(), 0.0);
+        assert_eq!(s.max(), 0.0);
+
+        s.record(60.0);
+        s.record(30.0);
+        s.record(90.0);
+        assert!((s.avg() - 60.0).abs() < 0.001, "avg of 60/30/90 = 60");
+        assert_eq!(s.min(), 30.0);
+        assert_eq!(s.max(), 90.0);
+    }
+
+    /// Non-positive samples are ignored; reset clears the aggregates.
+    #[test]
+    fn session_stats_ignore_invalid_and_reset() {
+        let mut s = SessionStats::new();
+        s.record(120.0);
+        s.record(0.0); // ignored
+        s.record(-5.0); // ignored
+        assert_eq!(s.min(), 120.0);
+        assert_eq!(s.max(), 120.0);
+
+        s.reset();
+        assert_eq!(s.avg(), 0.0);
+        assert_eq!(s.min(), 0.0);
     }
 }
